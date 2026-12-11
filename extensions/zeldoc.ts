@@ -2,9 +2,10 @@
  * Zeldoc.ai provider for the Pi coding agent.
  *
  * Registers `zeldoc` as an OpenAI-compatible provider and discovers the
- * models your API key can access through Pi's `refreshModels` hook. The
- * discovered catalog is persisted in Pi's models store, so the model you
- * used last time resolves at startup even before the network refresh runs.
+ * models your API key can access from `GET /v1/zeldoc/models` through Pi's
+ * `refreshModels` hook. The discovered catalog is persisted in Pi's models
+ * store, so the model you used last time resolves at startup even before
+ * the network refresh runs.
  *
  * Authentication: set `ZELDOC_API_KEY` in your environment, or run `/login`
  * inside Pi, pick **Zeldoc.ai**, and paste the key.
@@ -24,10 +25,11 @@ import {
   FETCH_TIMEOUT_MS,
   ZELDOC_API_KEY_ENV,
   ZELDOC_BASE_URL,
-  enrichModels,
-  fetchZeldocModels,
+  ZELDOC_COMPAT,
+  catalogToModels,
+  fetchZeldocCatalog,
   filterModelIds,
-  loadModelsDevCatalog,
+  isChatCatalogEntry,
   seedModels,
   type ZeldocModel,
 } from "../src/catalog.js";
@@ -56,7 +58,7 @@ function debug(message: string): void {
 /** Fields we persist for a model; everything else is derived on load. */
 type StoredModel = Model<typeof API>;
 
-/** Convert an enriched model into Pi's persisted `Model` shape. */
+/** Convert a catalog model into Pi's persisted `Model` shape. */
 function toStoredModel(model: ZeldocModel): StoredModel {
   return {
     ...model,
@@ -90,6 +92,7 @@ function toProviderModel(model: Readonly<Model<Api>>): ProviderModelConfig {
     cost: model.cost,
     contextWindow: model.contextWindow,
     maxTokens: model.maxTokens,
+    compat: { ...ZELDOC_COMPAT, ...model.compat },
   };
 }
 
@@ -110,8 +113,8 @@ function isFresh(context: RefreshModelsContext): boolean {
 }
 
 /**
- * Combine the stored catalog with the built-in ZDev seeds so a model is
- * always resolvable, even before the first network refresh completes.
+ * Combine the stored catalog with the built-in ZDev offline placeholder so
+ * `zdev` is resolvable even before the first network refresh completes.
  * Stored entries win; seeds only fill in ids the store doesn't know yet.
  */
 function withSeeds(
@@ -151,9 +154,8 @@ export default function (pi: ExtensionAPI): void {
     apiKey: `$${ZELDOC_API_KEY_ENV}`,
     api: API,
 
-    // Synchronous seed: the ZDev models every Zeldoc.ai key can use. This
-    // makes `--model zeldoc/zdev` resolve instantly; refreshModels replaces
-    // the list with the full catalog once it has been fetched.
+    // Synchronous offline seed: makes `--model zeldoc/zdev` resolve before
+    // the first catalog refresh completes.
     models: withSeeds([], allowlist),
 
     async refreshModels(context) {
@@ -195,21 +197,17 @@ export default function (pi: ExtensionAPI): void {
       ]);
 
       try {
-        const [zeldocModels, modelsDev] = await Promise.all([
-          fetchZeldocModels(apiKey, signal),
-          loadModelsDevCatalog(signal),
-        ]);
+        const entries = (await fetchZeldocCatalog(apiKey, signal)).filter(
+          isChatCatalogEntry,
+        );
         const ids = new Set(
           filterModelIds(
-            zeldocModels.map((m) => m.id),
+            entries.map((e) => e.id),
             allowlist,
           ),
         );
-        const enriched = enrichModels(
-          zeldocModels.filter((m) => ids.has(m.id)),
-          modelsDev,
-        );
-        if (enriched.length === 0) {
+        const models = catalogToModels(entries.filter((e) => ids.has(e.id)));
+        if (models.length === 0) {
           warn(
             allowlist
               ? `no models matched ${ALLOWLIST_SETTING}: ${allowlist.join(", ")}`
@@ -220,19 +218,17 @@ export default function (pi: ExtensionAPI): void {
 
         await context.publish({
           persist: {
-            models: enriched.map(toStoredModel),
+            models: models.map(toStoredModel),
             checkedAt: Date.now(),
           },
         });
-        debug(`refresh: fetched ${enriched.length} models`);
-        return enriched;
+        debug(`refresh: fetched ${models.length} models`);
+        return models;
       } catch (err: unknown) {
         if (context.signal.aborted) throw err;
-        warn(
-          `failed to load models — ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
+        const raw = err instanceof Error ? err.message : String(err);
+        const message = apiKey ? raw.replaceAll(apiKey, "[API key]") : raw;
+        warn(`failed to load models — ${message}`);
         return cached;
       }
     },

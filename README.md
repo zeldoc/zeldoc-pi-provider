@@ -45,10 +45,10 @@ seconds after startup). To make ZDev the default, add to `~/.pi/agent/settings.j
 }
 ```
 
-Thinking levels are wired up per model: ZDev and ZDev 2 expose `low`, `high`, and
-`max`, and models served through the Zeldoc.ai router
-(GPT, Gemini, ...) get the effort levels published on
-[models.dev](https://models.dev).
+Thinking levels, token limits, vision support, and organization pricing are
+discovered straight from Zeldoc.ai's `/v1/zeldoc/models` catalog, so `/thinking`
+offers the exact effort levels each model supports — and upgrades behind aliases
+like `zdev` pick up new limits and capabilities automatically.
 
 ## Limit which models are shown
 
@@ -68,14 +68,15 @@ keeps every ZDev model. Pi's own
 
 ## How it works
 
-- The ZDev models are registered synchronously with their known limits
-  (1M context, 131k output), so `pi --model zeldoc/zdev` works even before the
-  catalog has been fetched.
+- `zdev` is seeded synchronously as an offline placeholder so
+  `pi --model zeldoc/zdev` works even before the first catalog fetch completes.
 - On startup Pi asks the provider to refresh. The extension calls
-  `GET /v1/models` on Zeldoc.ai, enriches the result with reasoning metadata
-  from models.dev (cached for 7 days under `~/.pi/agent/cache/`), and persists
-  the catalog in Pi's models store. Later sessions load from the store and
-  re-fetch at most once an hour, or immediately with `pi update --models`.
+  `GET /v1/zeldoc/models` on Zeldoc.ai to fetch every chat model your key can
+  access — including its resolved context/output limits, pricing, vision
+  support, and supported `reasoning_efforts` — attaches Zeldoc.ai gateway
+  compatibility settings, and persists the catalog in Pi's models store. Later
+  sessions load from the store and re-fetch at most once an hour, or
+  immediately with `pi update --models`.
 - Set `ZELDOC_PI_PROVIDER_DEBUG=1` to trace refreshes on stderr.
 
 ## Development
