@@ -133,19 +133,27 @@ export function seedModels(): ZeldocModel[] {
 }
 
 /**
- * Filter Zeldoc.ai model ids.
- *
- * If an allowlist is provided, keep only ids containing one of the
- * substrings (case-sensitive). Otherwise, exclude obvious non-chat ids as a
- * safety net when catalog `mode` metadata is missing.
+ * Keep only ids matching the user's `zeldoc.models` allowlist (substring match,
+ * case-sensitive). When no allowlist is configured, returns all ids unchanged.
+ */
+export function applyAllowlist(
+  ids: string[],
+  allowlist: string[] | undefined,
+): string[] {
+  if (!allowlist) return ids;
+  return ids.filter((id) => allowlist.some((p) => id.includes(p)));
+}
+
+/**
+ * Filter Zeldoc.ai model ids when `mode` metadata is unavailable (e.g. stored
+ * snapshots or seeds). Applies the allowlist if set, otherwise excludes
+ * obvious non-chat ids.
  */
 export function filterModelIds(
   ids: string[],
   allowlist: string[] | undefined,
 ): string[] {
-  if (allowlist) {
-    return ids.filter((id) => allowlist.some((p) => id.includes(p)));
-  }
+  if (allowlist) return applyAllowlist(ids, allowlist);
   return ids.filter(
     (id) => !NON_CHAT_PATTERNS.some((p) => id.toLowerCase().includes(p)),
   );
@@ -234,6 +242,18 @@ function parseEntry(raw: unknown): ZeldocCatalogEntry | null {
   };
 }
 
+/** Parse and validate the raw JSON body of `GET /v1/zeldoc/models`. */
+export function parseCatalogPayload(json: unknown): ZeldocCatalogEntry[] {
+  if (!isRecord(json) || !Array.isArray(json.data)) return [];
+
+  const entries: ZeldocCatalogEntry[] = [];
+  for (const item of json.data) {
+    const entry = parseEntry(item);
+    if (entry) entries.push(entry);
+  }
+  return entries;
+}
+
 /** Fetch and validate the Zeldoc.ai model catalog from `/v1/zeldoc/models`. */
 export async function fetchZeldocCatalog(
   apiKey: string,
@@ -245,14 +265,7 @@ export async function fetchZeldocCatalog(
   });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const json = await readJsonResponse(res, MAX_ZELDOC_RESPONSE_BYTES);
-  if (!isRecord(json) || !Array.isArray(json.data)) return [];
-
-  const entries: ZeldocCatalogEntry[] = [];
-  for (const item of json.data) {
-    const entry = parseEntry(item);
-    if (entry) entries.push(entry);
-  }
-  return entries;
+  return parseCatalogPayload(json);
 }
 
 /** True when a catalog entry is a chat model usable by Pi. */
@@ -287,10 +300,12 @@ function parsePrice(value: string | null): number {
 export function catalogToModels(entries: ZeldocCatalogEntry[]): ZeldocModel[] {
   return entries.map((entry): ZeldocModel => {
     const { reasoning, vision, reasoning_efforts } = entry.capabilities;
-    const thinkingLevelMap =
-      reasoning && reasoning_efforts.length > 0
-        ? buildThinkingLevelMap(reasoning_efforts)
-        : undefined;
+    // Always attach thinkingLevelMap when reasoning is true — including when
+    // reasoning_efforts is [] (e.g. zeldoc/auto, where the router picks the
+    // tier and an empty list intentionally hides the effort picker).
+    const thinkingLevelMap = reasoning
+      ? buildThinkingLevelMap(reasoning_efforts)
+      : undefined;
 
     return {
       id: entry.id,

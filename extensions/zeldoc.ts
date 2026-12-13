@@ -26,6 +26,7 @@ import {
   ZELDOC_API_KEY_ENV,
   ZELDOC_BASE_URL,
   ZELDOC_COMPAT,
+  applyAllowlist,
   catalogToModels,
   fetchZeldocCatalog,
   filterModelIds,
@@ -201,7 +202,7 @@ export default function (pi: ExtensionAPI): void {
           isChatCatalogEntry,
         );
         const ids = new Set(
-          filterModelIds(
+          applyAllowlist(
             entries.map((e) => e.id),
             allowlist,
           ),
