@@ -29,7 +29,6 @@ import {
   applyAllowlist,
   catalogToModels,
   fetchZeldocCatalog,
-  filterModelIds,
   isChatCatalogEntry,
   seedModels,
   type ZeldocModel,
@@ -124,7 +123,7 @@ function withSeeds(
 ): ProviderModelConfig[] {
   const known = new Set(models.map((m) => m.id));
   const seeds = seedModels().filter(
-    (m) => !known.has(m.id) && filterModelIds([m.id], allowlist).includes(m.id),
+    (m) => !known.has(m.id) && applyAllowlist([m.id], allowlist).includes(m.id),
   );
   return [...models, ...seeds];
 }
@@ -162,7 +161,7 @@ export default function (pi: ExtensionAPI): void {
     async refreshModels(context) {
       const storedModels = (context.stored?.models ?? []).filter(isChatModel);
       const keptIds = new Set(
-        filterModelIds(
+        applyAllowlist(
           storedModels.map((m) => m.id),
           allowlist,
         ),
